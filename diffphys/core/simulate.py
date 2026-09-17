@@ -14,8 +14,9 @@ import torch.utils.checkpoint as torch_checkpoint
 
 from diffphys.core.state import State, SimParams, Trajectory
 from diffphys.core.forces import total_external_force
-from diffphys.core.contacts import ground_contact_force
+from diffphys.core.contacts import ground_contact_force, rigid_body_ground_contact
 from diffphys.core.integrators import semi_implicit_euler_step, velocity_verlet_step
+from diffphys.core.rigid_body import euler_angular_acceleration, integrate_quaternion
 
 
 def combined_force(state: State, params: SimParams) -> torch.Tensor:
@@ -97,3 +98,70 @@ def simulate(initial_state: State, params: SimParams, n_steps: int) -> Trajector
         vel_chunks.append(vel_hist)
 
     return Trajectory(positions=torch.cat(pos_chunks, dim=0), velocities=torch.cat(vel_chunks, dim=0))
+
+
+def _rigid_body_step(
+    position: torch.Tensor,
+    velocity: torch.Tensor,
+    orientation: torch.Tensor,
+    omega_body: torch.Tensor,
+    mass: torch.Tensor,
+    inertia_tensor: torch.Tensor,
+    contact_points_body: torch.Tensor,
+    params: SimParams,
+):
+    """One semi-implicit-Euler step for a single rigid body: linear motion
+    of the center of mass plus orientation via Euler's rotation equation.
+    Fully differentiable, no tensor-valued branching.
+    """
+    F_gravity = mass * params.gravity
+    F_drag = -params.drag_coeff * velocity
+    F_contact, torque_body = rigid_body_ground_contact(
+        position, orientation, velocity, omega_body, contact_points_body, params
+    )
+    F_total = F_gravity + F_drag + F_contact
+
+    accel = F_total / mass
+    new_velocity = velocity + accel * params.dt
+    new_position = position + new_velocity * params.dt
+
+    omega_dot = euler_angular_acceleration(omega_body, inertia_tensor, torque_body)
+    new_omega = omega_body + omega_dot * params.dt
+    new_orientation = integrate_quaternion(orientation, new_omega, params.dt)
+
+    return new_position, new_velocity, new_orientation, new_omega
+
+
+def simulate_rigid_body(
+    initial_state: State, params: SimParams, n_steps: int, contact_points_body: torch.Tensor
+) -> Trajectory:
+    """Roll out a single rigid body (center-of-mass position/velocity plus
+    quaternion orientation/angular velocity) for n_steps. Same State/
+    SimParams/Trajectory seam as `simulate`, extended with the rigid-body
+    fields. `contact_points_body` is [K, 3]: static body-frame offsets
+    (e.g. a rod's two endpoints) used for ground contact.
+    """
+    position = initial_state.positions[0]
+    velocity = initial_state.velocities[0]
+    mass = initial_state.masses[0]
+    orientation = initial_state.orientation
+    omega_body = initial_state.angular_velocity
+    inertia_tensor = params.inertia_tensor
+
+    pos_hist, vel_hist, orient_hist, omega_hist = [], [], [], []
+    for _ in range(n_steps):
+        position, velocity, orientation, omega_body = _rigid_body_step(
+            position, velocity, orientation, omega_body, mass, inertia_tensor,
+            contact_points_body, params,
+        )
+        pos_hist.append(position)
+        vel_hist.append(velocity)
+        orient_hist.append(orientation)
+        omega_hist.append(omega_body)
+
+    return Trajectory(
+        positions=torch.stack(pos_hist).unsqueeze(1),
+        velocities=torch.stack(vel_hist).unsqueeze(1),
+        orientations=torch.stack(orient_hist),
+        angular_velocities=torch.stack(omega_hist),
+    )

@@ -24,6 +24,7 @@ behaved (useful if finite-difference checks show poor gradient quality).
 import torch
 
 from diffphys.core.state import State, SimParams
+from diffphys.core.rigid_body import quat_to_rotmat
 
 
 def ground_contact_force(state: State, params: SimParams) -> torch.Tensor:
@@ -67,3 +68,55 @@ def ground_contact_force(state: State, params: SimParams) -> torch.Tensor:
         force = force + friction_force
 
     return force
+
+
+def rigid_body_ground_contact(
+    position: torch.Tensor,
+    orientation: torch.Tensor,
+    velocity: torch.Tensor,
+    omega_body: torch.Tensor,
+    contact_points_body: torch.Tensor,
+    params: SimParams,
+):
+    """Soft penalty ground contact for a single rigid body, applied at each
+    of K body-frame contact points (e.g. the two ends of a rod).
+
+    Same smooth sigmoid-gated spring-damper model as ground_contact_force,
+    but each contact point can generate a torque about the center of mass
+    (offset contact point -> lever arm), not just a linear force. This is
+    what lets a rod's initial angular velocity change which face it lands
+    on.
+
+    contact_points_body: [K, 3] offsets from the center of mass, in the
+        body frame.
+
+    Returns (force_world [3], torque_body [3]).
+    """
+    R = quat_to_rotmat(orientation)
+
+    total_force = torch.zeros(3, dtype=position.dtype)
+    total_torque_world = torch.zeros(3, dtype=position.dtype)
+
+    for k in range(contact_points_body.shape[0]):
+        offset_body = contact_points_body[k]
+        offset_world = R @ offset_body
+        point_world = position + offset_world
+        point_velocity = velocity + torch.linalg.cross(R @ omega_body, offset_world)
+
+        height = point_world[-1]
+        v_normal = point_velocity[-1]
+
+        penetration = params.ground_height - height
+        activation = torch.sigmoid(params.contact_smoothing * penetration)
+        normal_force_mag = activation * (
+            params.contact_stiffness * penetration - params.contact_damping * v_normal
+        )
+
+        force_point = torch.zeros(3, dtype=position.dtype)
+        force_point = force_point.index_copy(0, torch.tensor([2]), normal_force_mag.unsqueeze(0))
+
+        total_force = total_force + force_point
+        total_torque_world = total_torque_world + torch.linalg.cross(offset_world, force_point)
+
+    torque_body = R.T @ total_torque_world
+    return total_force, torque_body
