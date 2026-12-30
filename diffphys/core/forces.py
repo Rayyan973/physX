@@ -37,8 +37,8 @@ def spring_force(state: State, params: SimParams) -> torch.Tensor:
         direction = delta / dist
         stretch = dist - rest_length
         f = k * stretch * direction
-        total = total.index_add(0, torch.tensor([i]), f.unsqueeze(0))
-        total = total.index_add(0, torch.tensor([j]), -f.unsqueeze(0))
+        total = total.index_add(0, torch.tensor([i], device=f.device), f.unsqueeze(0))
+        total = total.index_add(0, torch.tensor([j], device=f.device), -f.unsqueeze(0))
     return total
 
 

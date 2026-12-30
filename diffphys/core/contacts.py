@@ -49,7 +49,7 @@ def ground_contact_force(state: State, params: SimParams) -> torch.Tensor:
 
     force = torch.zeros_like(positions)
     force = force.index_copy(
-        1, torch.tensor([D - 1]), normal_force_mag.unsqueeze(-1)
+        1, torch.tensor([D - 1], device=positions.device), normal_force_mag.unsqueeze(-1)
     )
 
     # Smooth Coulomb-like tangential friction, gated by the same activation
@@ -94,8 +94,8 @@ def rigid_body_ground_contact(
     """
     R = quat_to_rotmat(orientation)
 
-    total_force = torch.zeros(3, dtype=position.dtype)
-    total_torque_world = torch.zeros(3, dtype=position.dtype)
+    total_force = torch.zeros_like(position)
+    total_torque_world = torch.zeros_like(position)
 
     for k in range(contact_points_body.shape[0]):
         offset_body = contact_points_body[k]
@@ -112,8 +112,8 @@ def rigid_body_ground_contact(
             params.contact_stiffness * penetration - params.contact_damping * v_normal
         )
 
-        force_point = torch.zeros(3, dtype=position.dtype)
-        force_point = force_point.index_copy(0, torch.tensor([2]), normal_force_mag.unsqueeze(0))
+        force_point = torch.zeros_like(position)
+        force_point = force_point.index_copy(0, torch.tensor([2], device=position.device), normal_force_mag.unsqueeze(0))
 
         total_force = total_force + force_point
         total_torque_world = total_torque_world + torch.linalg.cross(offset_world, force_point)

@@ -61,6 +61,29 @@ def _run_segment(
     return state.positions, state.velocities, torch.stack(pos_hist), torch.stack(vel_hist)
 
 
+def _check_inputs(state: State, params: SimParams, n_steps: int):
+    if type(n_steps) is not int or n_steps <= 0:
+        raise ValueError("n_steps must be a positive integer")
+    if params.dt.ndim or not torch.isfinite(params.dt) or params.dt <= 0:
+        raise ValueError("dt must be a finite positive scalar")
+    if state.positions.ndim != 2 or not state.positions.numel():
+        raise ValueError("positions must have shape [N, D]")
+    n, dim = state.positions.shape
+    if state.velocities.shape != state.positions.shape:
+        raise ValueError("velocities must match positions")
+    if state.masses.shape != (n,) or not (state.masses > 0).all():
+        raise ValueError("masses must have N positive entries")
+    if params.gravity.shape != (dim,):
+        raise ValueError("gravity must have D components")
+    for values in (state.positions, state.velocities, state.masses, params.gravity):
+        if not torch.isfinite(values).all():
+            raise ValueError("state and gravity must be finite")
+    for value in (params.drag_coeff, params.ground_height, params.contact_stiffness,
+                  params.contact_damping, params.contact_smoothing):
+        if value.ndim or not torch.isfinite(value):
+            raise ValueError("force parameters must be finite scalars")
+
+
 def simulate(initial_state: State, params: SimParams, n_steps: int) -> Trajectory:
     """Roll out the simulation for n_steps and return the full trajectory.
 
@@ -71,9 +94,20 @@ def simulate(initial_state: State, params: SimParams, n_steps: int) -> Trajector
     the non-checkpointed and checkpointed code paths produce numerically
     identical trajectories.
     """
+    _check_inputs(initial_state, params, n_steps)
+    if params.checkpoint and (type(params.checkpoint_segments) is not int or params.checkpoint_segments <= 0):
+        raise ValueError("checkpoint_segments must be a positive integer")
     positions = initial_state.positions
     velocities = initial_state.velocities
     masses = initial_state.masses
+
+    if params.springs:
+        n = len(masses)
+        for i, j, rest_length, k in params.springs:
+            if not (0 <= i < n and 0 <= j < n) or i == j:
+                raise ValueError("spring endpoints must be distinct particle indices")
+            if rest_length < 0 or k < 0:
+                raise ValueError("spring length and stiffness must be nonnegative")
 
     if not params.checkpoint or n_steps < params.checkpoint_segments:
         _, _, pos_hist, vel_hist = _run_segment(positions, velocities, masses, params, n_steps)
@@ -141,12 +175,30 @@ def simulate_rigid_body(
     fields. `contact_points_body` is [K, 3]: static body-frame offsets
     (e.g. a rod's two endpoints) used for ground contact.
     """
+    _check_inputs(initial_state, params, n_steps)
+    if initial_state.positions.shape != (1, 3):
+        raise ValueError("expected one 3D rigid body")
+    if params.integrator != "semi_implicit_euler":
+        raise ValueError("rigid body simulation requires semi_implicit_euler")
+    if contact_points_body.ndim != 2 or contact_points_body.shape[1] != 3:
+        raise ValueError("contact points must have shape [K, 3]")
+
     position = initial_state.positions[0]
     velocity = initial_state.velocities[0]
     mass = initial_state.masses[0]
     orientation = initial_state.orientation
     omega_body = initial_state.angular_velocity
     inertia_tensor = params.inertia_tensor
+
+    if orientation is None or orientation.shape != (4,) or not orientation.norm() > 0:
+        raise ValueError("expected a nonzero rigid body quaternion")
+    if omega_body is None or omega_body.shape != (3,):
+        raise ValueError("expected a rigid body angular velocity with 3 components")
+    if inertia_tensor is None or inertia_tensor.shape != (3, 3):
+        raise ValueError("expected a 3 by 3 inertia tensor")
+    for values in (contact_points_body, orientation, omega_body, inertia_tensor):
+        if not torch.isfinite(values).all():
+            raise ValueError("rigid body inputs must be finite")
 
     pos_hist, vel_hist, orient_hist, omega_hist = [], [], [], []
     for _ in range(n_steps):

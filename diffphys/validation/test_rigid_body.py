@@ -40,6 +40,7 @@ def test_zero_torque_orientation_constant():
 
     traj = simulate_rigid_body(state, params, n_steps=200, contact_points_body=contact_points)
     q0 = torch.tensor([1.0, 0.0, 0.0, 0.0])
+    assert traj.orientations is not None
     max_drift = (traj.orientations - q0).abs().max().item()
     assert max_drift < 1e-5, f"Orientation drifted with zero torque: max_drift={max_drift}"
     print(f"[OK] zero-torque orientation constant: max_drift={max_drift:.2e}")
@@ -105,6 +106,7 @@ def test_orientation_gradient_through_contact():
             angular_velocity=omega0,
         )
         traj = simulate_rigid_body(state, params, n_steps, contact_points)
+        assert traj.orientations is not None
         return traj.orientations[-1, component], omega0
 
     out, omega0 = final_orientation_component(2.0)
@@ -120,6 +122,7 @@ def test_orientation_gradient_through_contact():
     denom = max(abs(grad_fd), 1e-6)
     rel_error = abs(grad_autograd - grad_fd) / denom
     assert not torch.isnan(torch.tensor(grad_autograd)), "rigid body gradient is NaN"
+    assert abs(grad_fd) > 1e-5
     assert rel_error < 0.1, (
         f"rigid body gradient mismatch: autograd={grad_autograd:.6f} fd={grad_fd:.6f} "
         f"rel_error={rel_error:.4%}"

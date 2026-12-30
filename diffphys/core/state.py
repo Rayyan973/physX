@@ -64,7 +64,7 @@ class SimParams:
     contact_stiffness: torch.Tensor    # scalar (spring constant k)
     contact_damping: torch.Tensor      # scalar (damper constant c)
     contact_smoothing: torch.Tensor    # scalar, controls sigmoid sharpness
-    restitution: torch.Tensor = None   # optional, used by some contact models
+    restitution: Optional[torch.Tensor] = None   # optional, used by some contact models
     integrator: str = "semi_implicit_euler"  # "semi_implicit_euler" | "velocity_verlet"
     springs: Optional[list] = None  # list of (i, j, rest_length, k) tuples
     inertia_tensor: Optional[torch.Tensor] = None  # [3,3], rigid body only
@@ -75,7 +75,7 @@ class SimParams:
 def default_sim_params(
     dt: float = 0.01,
     gravity=(0.0, -9.81),
-    drag_coeff: float = 0.0,
+    drag_coeff: float | torch.Tensor = 0.0,
     ground_height: float = 0.0,
     contact_stiffness: float = 3000.0,
     contact_damping: float = 50.0,
@@ -87,13 +87,13 @@ def default_sim_params(
 ) -> SimParams:
     """Convenience constructor building a SimParams with plain-float inputs."""
     return SimParams(
-        dt=torch.tensor(dt, dtype=dtype, device=device),
-        gravity=torch.tensor(gravity, dtype=dtype, device=device),
-        drag_coeff=torch.tensor(drag_coeff, dtype=dtype, device=device),
-        ground_height=torch.tensor(ground_height, dtype=dtype, device=device),
-        contact_stiffness=torch.tensor(contact_stiffness, dtype=dtype, device=device),
-        contact_damping=torch.tensor(contact_damping, dtype=dtype, device=device),
-        contact_smoothing=torch.tensor(contact_smoothing, dtype=dtype, device=device),
+        dt=torch.as_tensor(dt, dtype=dtype, device=device),
+        gravity=torch.as_tensor(gravity, dtype=dtype, device=device),
+        drag_coeff=torch.as_tensor(drag_coeff, dtype=dtype, device=device),
+        ground_height=torch.as_tensor(ground_height, dtype=dtype, device=device),
+        contact_stiffness=torch.as_tensor(contact_stiffness, dtype=dtype, device=device),
+        contact_damping=torch.as_tensor(contact_damping, dtype=dtype, device=device),
+        contact_smoothing=torch.as_tensor(contact_smoothing, dtype=dtype, device=device),
         integrator=integrator,
         springs=springs,
     )

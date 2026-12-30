@@ -49,7 +49,9 @@ def velocity_verlet_step(
     accel_t = force_t / masses.unsqueeze(-1)
 
     new_positions = state.positions + state.velocities * dt + 0.5 * accel_t * dt * dt
-    mid_state = replace(state, positions=new_positions)
+    #drag and damping also need a velocity at t+dt
+    predicted_velocity = state.velocities + accel_t * dt
+    mid_state = replace(state, positions=new_positions, velocities=predicted_velocity)
 
     force_t1 = force_fn(mid_state)
     accel_t1 = force_t1 / masses.unsqueeze(-1)
