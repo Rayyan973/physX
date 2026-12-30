@@ -45,6 +45,7 @@ def main():
     )
     with torch.no_grad():
         forward_traj = simulate_rigid_body(forward_state, params, n_steps, contact_points)
+    assert forward_traj.orientations is not None
     print(f"Forward toss: final orientation = {forward_traj.orientations[-1].tolist()}")
     print(f"Forward toss: final position    = {forward_traj.positions[-1, 0].tolist()}")
 
@@ -67,12 +68,14 @@ def main():
             angular_velocity=omega_guess,
         )
         traj = simulate_rigid_body(state, params, n_steps_inverse, contact_points)
+        assert traj.orientations is not None
         final_q = traj.orientations[-1]
         loss = torch.mean((final_q - target_orientation) ** 2)
         loss.backward()
         torch.nn.utils.clip_grad_norm_([omega_guess], 5.0)
-        optimizer.step()
         losses.append(loss.item())
+        if i+1 < n_iters:
+            optimizer.step()
 
     print(f"Recovered angular velocity: {omega_guess.detach().tolist()}")
     print(f"Final orientation loss:     {losses[-1]:.6f}")

@@ -6,7 +6,7 @@ loss-vs-simulator-evaluations plot.
 """
 
 from dataclasses import replace
-from typing import List, Tuple
+from typing import List, Optional
 
 import torch
 
@@ -18,7 +18,7 @@ from diffphys.inverse.losses import target_position_loss
 class RandomSearchHistory:
     def __init__(self):
         self.losses: List[float] = []          # best-so-far loss after each eval
-        self.best_velocity: torch.Tensor = None
+        self.best_velocity: Optional[torch.Tensor] = None
 
 
 def random_search_control(
@@ -28,7 +28,7 @@ def random_search_control(
     n_steps: int,
     n_evals: int,
     search_std: float = 3.0,
-    center: torch.Tensor = None,
+    center: Optional[torch.Tensor] = None,
     particle_index: int = 0,
     seed: int = 0,
 ) -> RandomSearchHistory:
@@ -38,17 +38,21 @@ def random_search_control(
     evaluation -- directly comparable to a gradient method run for the same
     number of simulator evaluations (n_iters).
     """
-    generator = torch.Generator().manual_seed(seed)
+    if n_evals <= 0:
+        raise ValueError("n_evals must be positive")
+    if not torch.isfinite(target).all():
+        raise ValueError("target must be finite")
     if center is None:
         center = initial_state.velocities.clone().detach()
 
+    generator = torch.Generator(device=center.device).manual_seed(seed)
     history = RandomSearchHistory()
     best_loss = float("inf")
     best_velocity = center.clone()
 
     with torch.no_grad():
         for _ in range(n_evals):
-            noise = torch.randn(center.shape, generator=generator) * search_std
+            noise = torch.randn(center.shape, generator=generator, dtype=center.dtype, device=center.device) * search_std
             candidate_velocity = center + noise
             state = replace(initial_state, velocities=candidate_velocity)
             traj = simulate(state, params, n_steps)

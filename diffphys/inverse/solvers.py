@@ -19,8 +19,10 @@ def clip_grad_norm_(tensor: torch.Tensor, max_norm: float) -> torch.Tensor:
     physical parameter) rather than nn.Module parameters. In-place on
     tensor.grad; returns the pre-clip norm.
     """
+    if max_norm < 0:
+        raise ValueError("max_norm must be nonnegative")
     if tensor.grad is None:
-        return torch.tensor(0.0)
+        return tensor.new_zeros(())
     total_norm = tensor.grad.norm()
     clip_coef = max_norm / (total_norm + 1e-6)
     if clip_coef < 1:
@@ -53,6 +55,10 @@ def solve_control(
     Returns the full optimization history (loss + trajectory per iteration)
     so it can be animated later via viz.animate.animate_optimization.
     """
+    if n_iters <= 0:
+        raise ValueError("n_iters must be positive")
+    if not torch.isfinite(target).all():
+        raise ValueError("target must be finite")
     if init_velocity is None:
         velocity = initial_state.velocities.clone().detach()
     else:
@@ -67,14 +73,16 @@ def solve_control(
         state = replace(initial_state, velocities=velocity)
         traj = simulate(state, params, n_steps)
         loss = target_position_loss(traj, target, particle_index=particle_index)
-        loss.backward()
+        velocity.grad = torch.autograd.grad(loss, velocity)[0]
+        if not torch.isfinite(loss) or not torch.isfinite(velocity.grad).all():
+            raise FloatingPointError("non-finite control loss or gradient")
         if clip_grad_norm is not None:
             clip_grad_norm_(velocity, clip_grad_norm)
-        optimizer.step()
 
         history.losses.append(loss.item())
         history.velocities.append(velocity.detach().clone())
-        history.trajectories.append(traj.positions.detach().clone())
+        history.trajectories.append(traj.positions.detach())
+        optimizer.step()
 
     return history
 
@@ -101,21 +109,33 @@ def solve_system_id(
     against `observed_trajectory`, treating that one parameter as the only
     requires_grad=True variable.
     """
-    estimate = torch.tensor(float(init_guess), requires_grad=True)
+    if unknown_param_name not in ("dt", "drag_coeff", "ground_height", "contact_stiffness",
+                                  "contact_damping", "contact_smoothing"):
+        raise ValueError("expected a scalar simulation parameter")
+    if n_iters <= 0:
+        raise ValueError("n_iters must be positive")
+    if observed_trajectory.shape != (n_steps, *initial_state.positions.shape):
+        raise ValueError("observations must have shape [n_steps, N, D]")
+    if not torch.isfinite(observed_trajectory).all():
+        raise ValueError("observations must be finite")
+
+    estimate = params.dt.new_tensor(float(init_guess), requires_grad=True)
+    step_params = replace(params)
+    setattr(step_params, unknown_param_name, estimate)
     optimizer = torch.optim.Adam([estimate], lr=lr)
     history = SysIdOptimizationHistory()
 
     for _ in range(n_iters):
         optimizer.zero_grad()
-        step_params = replace(params, **{unknown_param_name: estimate})
         traj = simulate(initial_state, step_params, n_steps)
         loss = trajectory_matching_loss(traj, observed_trajectory)
-        loss.backward()
+        estimate.grad = torch.autograd.grad(loss, estimate)[0]
+        if not torch.isfinite(loss) or not torch.isfinite(estimate.grad):
+            raise FloatingPointError("non-finite fit loss or gradient")
         if clip_grad_norm is not None:
             clip_grad_norm_(estimate, clip_grad_norm)
-        optimizer.step()
-
         history.losses.append(loss.item())
         history.param_estimates.append(estimate.item())
+        optimizer.step()
 
     return history
