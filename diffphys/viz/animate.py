@@ -31,7 +31,7 @@ def animate_rollout(positions, particle_index: int = 0, ground_height: float = 0
     ys = positions[:, particle_index, 1]
 
     fig, ax = plt.subplots(figsize=(6, 4.5))
-    pad = 0.1 * (xs.max() - xs.min() + 1e-6)
+    pad = 0.1 * max(np.ptp(xs), np.ptp(ys), 1e-6)
     ax.set_xlim(xs.min() - pad, xs.max() + pad)
     ax.set_ylim(min(ys.min(), ground_height) - pad, ys.max() + pad)
     ax.axhline(ground_height, color="#6b7280", linestyle="--", linewidth=1)
@@ -74,20 +74,29 @@ def animate_optimization(
     progress. `trajectory_history` is a list of [T, N, D] arrays/tensors, one
     per optimization iteration (e.g. ControlOptimizationHistory.trajectories).
     """
-    frames = trajectory_history[::stride]
-    frames = [_to_numpy(f) for f in frames]
+    if not trajectory_history or stride <= 0:
+        raise ValueError("expected a nonempty history and positive stride")
+    steps = list(range(0, len(trajectory_history), stride))
+    last = len(trajectory_history)-1
+    if steps[-1] != last:
+        steps.append(last)
+    frames = [_to_numpy(trajectory_history[i]) for i in steps]
 
     all_x = np.concatenate([f[:, particle_index, 0] for f in frames])
     all_y = np.concatenate([f[:, particle_index, 1] for f in frames])
 
+    if target is not None:
+        target = _to_numpy(target)
+        all_x = np.append(all_x, target[0])
+        all_y = np.append(all_y, target[1])
+
     fig, ax = plt.subplots(figsize=(6, 4.5))
-    pad = 0.1 * (all_x.max() - all_x.min() + 1e-6)
+    pad = 0.1 * max(np.ptp(all_x), np.ptp(all_y), 1e-6)
     ax.set_xlim(all_x.min() - pad, all_x.max() + pad)
     ax.set_ylim(min(all_y.min(), ground_height) - pad, all_y.max() + pad)
     ax.axhline(ground_height, color="#6b7280", linestyle="--", linewidth=1)
 
     if target is not None:
-        target = _to_numpy(target)
         ax.scatter([target[0]], [target[1]], marker="x", color="#f59e0b", s=120, zorder=5, label="target")
         ax.legend(loc="best")
 
@@ -97,7 +106,7 @@ def animate_optimization(
     def update(i):
         pos = frames[i]
         line.set_data(pos[:, particle_index, 0], pos[:, particle_index, 1])
-        title.set_text(f"iteration {i * stride}")
+        title.set_text(f"iteration {steps[i]}")
         return line, title
 
     anim = animation.FuncAnimation(fig, update, frames=len(frames), interval=interval_ms, blit=False)

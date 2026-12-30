@@ -16,7 +16,7 @@ from diffphys.core.state import State, default_sim_params
 from diffphys.inverse.solvers import solve_control
 from diffphys.inverse.baselines import random_search_control
 from diffphys.inverse.losses import target_position_loss
-from diffphys.viz.plot_trajectory import plot_trajectory_2d, plot_loss_curve
+from diffphys.viz.plot_trajectory import plot_trajectory_2d, plot_control_comparison
 from diffphys.viz.animate import animate_optimization
 
 OUT_DIR = os.path.join(os.path.dirname(__file__), "outputs")
@@ -72,24 +72,11 @@ def main():
     assert history.losses[-1] < threshold, "Control demo did not converge below threshold"
 
     # Final trajectory plot
-    final_velocity = history.velocities[-1]
-    final_state = State(positions=initial_state.positions, velocities=final_velocity,
-                         masses=initial_state.masses)
-    from diffphys.core.simulate import simulate
-    final_traj = simulate(final_state, params, n_steps)
-    ax = plot_trajectory_2d(final_traj.positions, target=target, title="Converged bounce trajectory")
+    ax = plot_trajectory_2d(history.trajectories[-1], target=target, title="Converged bounce trajectory")
     ax.figure.savefig(os.path.join(OUT_DIR, "bounce_inverse_trajectory.png"), dpi=120)
 
     # Loss comparison plot (gradient vs random search, same eval budget)
-    import matplotlib.pyplot as plt
-    fig, ax = plt.subplots(figsize=(6, 4))
-    ax.plot(history.losses, label="gradient descent")
-    ax.plot(baseline_history.losses, label="random search")
-    ax.set_yscale("log")
-    ax.set_xlabel("simulator evaluations")
-    ax.set_ylabel("loss (distance^2 to target)")
-    ax.legend()
-    ax.set_title("Gradient descent vs. random search")
+    fig = plot_control_comparison(history.losses, baseline_history.losses)
     fig.savefig(os.path.join(OUT_DIR, "bounce_inverse_comparison.png"), dpi=120)
 
     # Optimization convergence animation

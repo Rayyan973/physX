@@ -13,7 +13,7 @@ import torch
 from diffphys.core.state import State, default_sim_params
 from diffphys.core.simulate import simulate
 from diffphys.inverse.solvers import solve_system_id
-from diffphys.viz.plot_trajectory import plot_loss_curve
+from diffphys.viz.plot_trajectory import plot_drag_fit
 
 OUT_DIR = os.path.join(os.path.dirname(__file__), "outputs")
 
@@ -62,19 +62,7 @@ def main():
 
     assert rel_error < 0.05, f"System ID did not recover drag coefficient (rel_error={rel_error:.2%})"
 
-    import matplotlib.pyplot as plt
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4))
-    axes[0].plot(history.param_estimates, color="#3b82f6", label="estimate")
-    axes[0].axhline(true_drag, color="#ef4444", linestyle="--", label="true value")
-    axes[0].set_xlabel("iteration")
-    axes[0].set_ylabel("drag coefficient")
-    axes[0].legend()
-    axes[0].set_title("Parameter convergence")
-
-    plot_loss_curve(history.losses, label="trajectory matching loss", ax=axes[1])
-    axes[1].set_title("Loss curve")
-
-    fig.tight_layout()
+    fig = plot_drag_fit(history.param_estimates, true_drag, history.losses)
     fig.savefig(os.path.join(OUT_DIR, "sysid_convergence.png"), dpi=120)
     print(f"Saved plot to {OUT_DIR}")
 

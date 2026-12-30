@@ -50,7 +50,7 @@ def plot_trajectory_2d(positions, particle_index: int = 0, target=None, ground_h
 def plot_position_vs_time(positions, dt: float, particle_index: int = 0, ax=None, show: bool = False):
     """Plot x(t) and y(t) over time for one particle."""
     positions = _to_numpy(positions)
-    t = np.arange(positions.shape[0]) * dt
+    t = np.arange(1, positions.shape[0]+1) * dt
     xs = positions[:, particle_index, 0]
     ys = positions[:, particle_index, 1]
 
@@ -79,3 +79,32 @@ def plot_loss_curve(losses, label: str = "loss", ax=None, show: bool = False, lo
     if show:
         plt.show()
     return ax
+
+
+def plot_control_comparison(losses, baseline):
+    fig, ax = plt.subplots(figsize=(6, 4))
+    steps = np.arange(1, len(losses)+1)
+    ax.plot(steps, losses, label="gradient descent")
+    ax.plot(steps, baseline, label="random search")
+    ax.set_yscale("log")
+    ax.set_xlabel("simulator evaluations")
+    ax.set_ylabel("mean squared position error")
+    ax.legend()
+    ax.set_title("Gradient descent vs. random search")
+    return fig
+
+
+def plot_drag_fit(estimates, true_drag, losses):
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4))
+    axes[0].plot(estimates, color="#3b82f6", label="estimate")
+    axes[0].axhline(true_drag, color="#ef4444", linestyle="--", label="true value")
+    axes[0].set_xlabel("iteration")
+    axes[0].set_ylabel("drag coefficient")
+    axes[0].legend()
+    axes[0].set_title("Parameter convergence")
+
+    plot_loss_curve(losses, label="trajectory matching loss", ax=axes[1])
+    axes[1].set_title("Loss curve")
+
+    fig.tight_layout()
+    return fig
