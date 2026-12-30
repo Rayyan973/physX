@@ -1,123 +1,87 @@
-# diffphys — Differentiable Rigid-Body Physics Engine
+# Simulation and solver guide
 
-A rigid-body / particle physics simulator implemented as pure, differentiable
-PyTorch tensor operations. Every simulation step is autograd-traceable
-end-to-end (including ground contact / bounces), which makes it possible to
-solve inverse problems — "what initial velocity lands the ball on this
-target?", "what drag coefficient explains this trajectory?", "what angular
-velocity makes this rod land flat?" — directly via gradient descent through
-the simulator, instead of black-box search.
+[Setup, quick example and measured results](../README.md)
 
-No physics engine dependency (no pymunk/pybullet/etc.) — the simulator
-itself is the point.
+## Rollouts
 
-## Module boundaries
+`core/state.py` defines the `State`, `SimParams` and `Trajectory` dataclasses.
+Use floating-point tensors on the same device with matching precision.
+Pass a positive step count, a positive time step and finite, positive masses.
 
-```
-diffphys/
-  core/            simulation core: State/SimParams/Trajectory in, tensors out.
-                    NO matplotlib, NO I/O, NO global state. This is the seam
-                    a future web backend (FastAPI/Flask) calls directly.
-    state.py         State, SimParams, Trajectory dataclasses (all tensors)
-    integrators.py   semi-implicit Euler, velocity Verlet — pure fns
-    forces.py        gravity, drag, spring — pure fns: (state, params) -> force
-    contacts.py      soft penalty ground contact (particle + rigid body)
-    rigid_body.py     quaternion math, Euler's rotation equation
-    simulate.py      orchestrates a rollout: simulate(...) / simulate_rigid_body(...)
+- `core.simulate.simulate(state, params, n_steps)` takes positions and velocities
+  of shape `[N, D]`, masses `[N]` and gravity `[D]`. Positions and velocities
+  in the result have shape `[n_steps, N, D]`. Row zero follows the first update.
+- `core/forces.py` adds gravity, linear drag and optional Hooke springs. Each
+  spring is `(i, j, rest_length, stiffness)` with zero-based particle indices.
+  `core/integrators.py` provides semi-implicit Euler (default) and velocity
+  Verlet. For drag and damping, Verlet predicts the end velocity before
+  evaluating the second force.
+- Set `params.checkpoint = True` and choose a positive `checkpoint_segments`
+  to recompute particle steps in the backward pass. The output still holds
+  the full trajectory. Keep inputs unchanged until backpropagation finishes.
+- `core.simulate.simulate_rigid_body(state, params, n_steps, contact_points_body)`
+  uses semi-implicit Euler for one body. Supply `[1, 3]` positions and velocities,
+  one mass, a unit quaternion `[w, x, y, z]`, body-frame angular velocity `[3]`,
+  a positive definite `params.inertia_tensor` of shape `[3, 3]`, and local contact
+  offsets `[K, 3]`. Orientations map body coordinates to world coordinates.
+  The result includes `orientations [T, 4]` and `angular_velocities [T, 3]`.
+  `core/rigid_body.py` includes rod and box inertia helpers.
 
-  inverse/         gradient-based (and baseline) inverse solvers.
-                    Depends only on core/, never on viz/.
-    losses.py        target_position_loss, trajectory_matching_loss
-    solvers.py       solve_control (find init velocity), solve_system_id
-                      (find a hidden parameter), clip_grad_norm_ utility
-    baselines.py     random_search_control (same sim-eval budget, for a
-                      fair comparison against the gradient method)
+## Ground contact
 
-  viz/             matplotlib ONLY lives here. Functions take plain
-                    tensors/arrays, never solver/simulator objects, so a
-                    future web frontend can request the same data as JSON
-                    and render it however it wants without touching this
-                    code.
-    plot_trajectory.py  static plots (2D path, position-vs-time, loss curve)
-    animate.py          FuncAnimation-based rollout playback and
-                        optimization-convergence animation
+The last coordinate points up (y in 2D, z in 3D). In `core/contacts.py` the
+normal force at a particle or rigid contact point is
 
-  validation/      assert-based tests, not eyeballed plots.
-    test_analytical.py   sim vs. closed-form solutions (projectile range, SHM)
-    test_gradients.py    autograd vs. finite-difference, no/single/multi bounce
-    test_rigid_body.py   orientation-constant / angular-momentum / gradient checks
-
-  demo/            end-to-end scripts, one per phase; write outputs (plots,
-                    gifs) to demo/outputs/.
+```text
+depth = ground_height - height
+gate = sigmoid(contact_smoothing * depth)
+force = gate * (contact_stiffness * depth - contact_damping * normal_velocity)
 ```
 
-## The seam for a future web backend
+This smooth penalty lets gradients pass through impacts. Expect small
+penetrations and some attraction near the surface. Stiff contact needs short
+steps. Check convergence with a smaller time step when changing the physical
+parameters. Damping controls rebound. The reserved `restitution` field has
+no effect. Only the ground plane is supported.
 
-`core/simulate.py` is the only file a web backend needs to import:
+## Inverse problems
 
-```python
-from diffphys.core.state import State, default_sim_params
-from diffphys.core.simulate import simulate
+`inverse/solvers.py` uses Adam through the full rollout. Both solvers accept
+optional gradient clipping. History entry `i` records what was evaluated at
+that iteration, before the optimizer changes the variable.
 
-state = State(positions=..., velocities=..., masses=...)   # tensors from a request
-params = default_sim_params(dt=0.01, gravity=(0, -9.81), ...)
-trajectory = simulate(state, params, n_steps=300)           # Trajectory of tensors
+- `solve_control` fits initial velocities for a chosen particle's final target.
+  Histories contain the losses, launch velocities and detached position paths.
+  `inverse/baselines.py` supplies `random_search_control` for comparison.
+- `solve_system_id` fits one scalar to observations of shape `[T, N, D]`.
+  Choose `dt`, `drag_coeff`, `ground_height`, `contact_stiffness`,
+  `contact_damping` or `contact_smoothing`. Use an identifiable parameter
+  and a stable starting guess. Adam is unconstrained and can leave the
+  physical range. The demo verifies drag recovery on synthetic data.
+- `inverse/losses.py` computes mean squared error over a target position
+  or a complete position history. The rod demo fits angular velocity
+  directly using orientation error against the identity quaternion.
 
-# trajectory.positions.tolist() -> JSON-serializable, streamable frame by frame
-```
+After settling, the final height can lose sensitivity to the launch velocity.
+The bounce demo uses this regime to aim horizontally. The rod fit ends near
+impact while the orientation still responds to spin. To test the normal
+force directly, the vertical gradient checks count crossings and compare
+autograd with central differences before the signal vanishes.
 
-`State`, `SimParams`, and `Trajectory` are plain dataclasses of tensors —
-no hidden global state, no matplotlib, no side effects — so a backend can
-construct them from a request body, call `simulate`/`simulate_rigid_body`,
-and stream `trajectory.positions` (and `.orientations` for rigid bodies) to
-a frontend as JSON, one frame at a time or all at once. The `viz/` module is
-never imported by `core/` or `inverse/`, so none of that pulls matplotlib
-into a server process. Inverse solves (`inverse/solvers.py`) work the same
-way: they only need `State`/`SimParams` in and return plain-tensor history
-objects out, so a "solve for initial velocity" API endpoint is a thin
-wrapper around `solve_control`.
+## Validation and reuse
 
-## The core design decision: soft contact
-
-`core/contacts.py` implements ground contact as a **smooth, sigmoid-gated
-spring-damper penalty force**, never a hard `if position < ground: flip
-velocity` branch. A hard branch would make gradients zero, NaN, or
-discontinuous across a bounce, which breaks every inverse problem that
-needs to differentiate through a trajectory containing one. See
-`validation/test_gradients.py` (particle) and
-`validation/test_rigid_body.py` (rigid body) for finite-difference
-verification that gradients survive bounces/impacts.
-
-## Running things
+Run these from the project root for individual numerical diagnostics.
 
 ```bash
-# Phase 1: analytical validation (projectile range, SHM period)
 python -m diffphys.validation.test_analytical
-
-# Phase 2: finite-difference gradient checks (no/single/multi bounce)
 python -m diffphys.validation.test_gradients
-
-# Phase 4: rigid body sanity checks + gradient-through-contact check
 python -m diffphys.validation.test_rigid_body
-
-# or all of them via pytest
-pytest diffphys/validation -q
-
-# Demos (each writes plots/animations to diffphys/demo/outputs/)
-python -m diffphys.demo.run_particle_demo
-python -m diffphys.demo.run_bounce_inverse_demo   # control + random-search baseline
-python -m diffphys.demo.run_sysid_demo            # recover a hidden drag coefficient
-python -m diffphys.demo.run_rigid_body_demo       # toss + inverse solve for flat landing
+python -m pytest diffphys/validation -q
 ```
 
-## Notes on the current gradient windows
-
-Both the bounce-control demo and the rigid-body inverse demo optimize over
-a rollout window chosen to end *before* the soft contact fully damps the
-system to its resting equilibrium. Once fully settled (ball at rest on the
-ground, rod lying flat), the final state stops depending on the initial
-condition being optimized — the gradient correctly goes to ~0 there because
-that portion of state space genuinely isn't reachable-sensitive anymore, not
-because of a differentiability bug. This is documented inline at each call
-site where it matters (`demo/run_rigid_body_demo.py`,
-`validation/test_rigid_body.py`).
+The simulator and inverse solvers have no plotting or file I/O dependencies.
+A future backend can serialize `traj.positions.detach().cpu().tolist()`
+and the orientation history for a frontend. The existing `viz/` functions
+accept tensors or arrays and use Matplotlib for static plots, rollout playback
+and optimization animations. The four commands in the [root README](../README.md)
+write their outputs locally.
