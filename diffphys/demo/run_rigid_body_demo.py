@@ -1,8 +1,4 @@
-"""Phase 4 demo: rigid rod tossed into the air, landing on the ground, then
-an inverse solve for the initial angular velocity that makes it land flat
-(final orientation = identity quaternion), by backpropagating through the
-full rigid-body simulation including contact.
-"""
+#toss a rod, then fit its starting angular velocity for a flat landing
 
 import os
 
@@ -15,7 +11,6 @@ from diffphys.viz.plot_trajectory import plot_loss_curve
 
 OUT_DIR = os.path.join(os.path.dirname(__file__), "outputs")
 
-
 def make_params():
     inertia = rod_inertia_tensor(mass=1.0, length=1.0)
     params = default_sim_params(
@@ -24,7 +19,6 @@ def make_params():
     )
     params.inertia_tensor = inertia
     return params
-
 
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
@@ -35,7 +29,7 @@ def main():
     params = make_params()
     n_steps = 400
 
-    # --- Forward demo: toss the rod with linear + angular velocity ---
+    #toss the rod
     forward_state = State(
         positions=torch.tensor([[0.0, 0.0, 3.0]]),
         velocities=torch.tensor([[1.0, 0.0, 0.5]]),
@@ -49,9 +43,9 @@ def main():
     print(f"Forward toss: final orientation = {forward_traj.orientations[-1].tolist()}")
     print(f"Forward toss: final position    = {forward_traj.positions[-1, 0].tolist()}")
 
-    # --- Inverse solve: find initial angular velocity so the rod lands flat ---
+    #fit the initial spin
     target_orientation = identity_quaternion()
-    n_steps_inverse = 130  # window that includes contact but not full settling (see validation notes)
+    n_steps_inverse = 130 #stop just after impact while the final angle still depends on the spin
 
     omega_guess = torch.tensor([0.0, 4.0, 0.0], requires_grad=True)
     optimizer = torch.optim.Adam([omega_guess], lr=0.1)
@@ -71,6 +65,7 @@ def main():
         assert traj.orientations is not None
         final_q = traj.orientations[-1]
         loss = torch.mean((final_q - target_orientation) ** 2)
+
         loss.backward()
         torch.nn.utils.clip_grad_norm_([omega_guess], 5.0)
         losses.append(loss.item())

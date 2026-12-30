@@ -1,11 +1,3 @@
-"""Animated matplotlib visualizations.
-
-Both functions take plain tensors/arrays -- no dependency on the solver or
-simulator internals -- so they're reusable and so a future web frontend
-could request the same data as JSON without touching this logic, just
-swapping the renderer.
-"""
-
 from typing import List, Optional
 
 import matplotlib.pyplot as plt
@@ -13,19 +5,16 @@ import matplotlib.animation as animation
 import numpy as np
 import torch
 
-
 def _to_numpy(x):
     if isinstance(x, torch.Tensor):
         return x.detach().cpu().numpy()
     return np.asarray(x)
 
-
-def animate_rollout(positions, particle_index: int = 0, ground_height: float = 0.0,
-                     interval_ms: int = 20, trail: bool = True, save_path: Optional[str] = None):
-    """Simple playback of a rollout: a marker moving along the trajectory,
-    with an optional fading trail. `positions` is [T, N, D] (D=2 supported
-    directly here).
-    """
+def animate_rollout(
+    positions, particle_index: int = 0, ground_height: float = 0.0,
+    interval_ms: int = 20, trail: bool = True, save_path: Optional[str] = None
+):
+    """Play one particle path from an array of shape [T, N, 2]."""
     positions = _to_numpy(positions)
     xs = positions[:, particle_index, 0]
     ys = positions[:, particle_index, 1]
@@ -47,7 +36,7 @@ def animate_rollout(positions, particle_index: int = 0, ground_height: float = 0
     def update(frame):
         point.set_data([xs[frame]], [ys[frame]])
         if trail:
-            trail_line.set_data(xs[: frame + 1], ys[: frame + 1])
+            trail_line.set_data(xs[:frame+1], ys[:frame+1])
         return point, trail_line
 
     anim = animation.FuncAnimation(
@@ -59,7 +48,6 @@ def animate_rollout(positions, particle_index: int = 0, ground_height: float = 0
 
     return anim
 
-
 def animate_optimization(
     trajectory_history: List,
     target=None,
@@ -69,19 +57,17 @@ def animate_optimization(
     stride: int = 1,
     save_path: Optional[str] = None,
 ):
-    """The key optimization-convergence visual: show the candidate trajectory
-    bending, frame by frame, toward the target as optimization iterations
-    progress. `trajectory_history` is a list of [T, N, D] arrays/tensors, one
-    per optimization iteration (e.g. ControlOptimizationHistory.trajectories).
-    """
+    """Show every stride-th trajectory and the final evaluation."""
     if not trajectory_history or stride <= 0:
         raise ValueError("expected a nonempty history and positive stride")
+
     steps = list(range(0, len(trajectory_history), stride))
     last = len(trajectory_history)-1
     if steps[-1] != last:
         steps.append(last)
     frames = [_to_numpy(trajectory_history[i]) for i in steps]
 
+    #keep the axes fixed as the trajectory changes
     all_x = np.concatenate([f[:, particle_index, 0] for f in frames])
     all_y = np.concatenate([f[:, particle_index, 1] for f in frames])
 

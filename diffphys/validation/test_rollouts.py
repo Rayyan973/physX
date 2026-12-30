@@ -7,12 +7,10 @@ import torch
 from diffphys.core.simulate import simulate, simulate_rigid_body
 from diffphys.core.state import State, default_sim_params
 
-
 def particle():
     return State(torch.tensor([[0., 5.]], dtype=torch.float64),
                  torch.tensor([[3., 2.]], dtype=torch.float64),
                  torch.ones(1, dtype=torch.float64))
-
 
 def test_verlet_drag():
     state = particle()
@@ -28,7 +26,6 @@ def test_verlet_drag():
     assert errors[1] < 0.3*errors[0]
     assert errors[1] < 0.001
 
-
 def test_checkpoint_gradients():
     state = particle()
     drag = torch.tensor(0.1, dtype=torch.float64, requires_grad=True)
@@ -42,7 +39,6 @@ def test_checkpoint_gradients():
     saved_grad = torch.autograd.grad(saved.positions[-1].sum(), drag)[0]
     assert abs(grad.item()) > 1e-4
     torch.testing.assert_close(grad, saved_grad)
-
 
 def test_bad_inputs():
     state = particle()

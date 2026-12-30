@@ -1,17 +1,12 @@
-"""Phase 4 validation: rigid body sanity checks + gradient check through
-ground contact.
-
-Run directly: python -m diffphys.validation.test_rigid_body
-"""
+#check free rotation and contact for a rod
 
 import torch
 
 from diffphys.core.state import State, default_sim_params
-from diffphys.core.simulate import simulate_rigid_body
+from diffphys.core.simulate import _rigid_body_step, simulate_rigid_body
 from diffphys.core.rigid_body import (
     rod_inertia_tensor, identity_quaternion, angular_momentum_world,
 )
-
 
 def _rod_state(angular_velocity, position=(0.0, 0.0, 5.0), linear_velocity=(0.0, 0.0, 0.0)):
     return State(
@@ -22,21 +17,17 @@ def _rod_state(angular_velocity, position=(0.0, 0.0, 5.0), linear_velocity=(0.0,
         angular_velocity=torch.tensor(angular_velocity),
     )
 
-
 def _no_ground_params(dt=0.005):
     return default_sim_params(
         dt=dt, gravity=(0.0, 0.0, 0.0), ground_height=-1e6,
         contact_stiffness=0.0, contact_damping=0.0, contact_smoothing=50.0,
     )
 
-
 def test_zero_torque_orientation_constant():
-    """With zero torque and zero initial angular velocity, orientation must
-    not drift (regression test)."""
     state = _rod_state(angular_velocity=[0.0, 0.0, 0.0])
     params = _no_ground_params()
     params.inertia_tensor = rod_inertia_tensor(mass=1.0, length=1.0)
-    contact_points = torch.zeros(2, 3)  # irrelevant: no ground nearby
+    contact_points = torch.zeros(2, 3) #irrelevant: no ground nearby
 
     traj = simulate_rigid_body(state, params, n_steps=200, contact_points_body=contact_points)
     q0 = torch.tensor([1.0, 0.0, 0.0, 0.0])
@@ -45,10 +36,8 @@ def test_zero_torque_orientation_constant():
     assert max_drift < 1e-5, f"Orientation drifted with zero torque: max_drift={max_drift}"
     print(f"[OK] zero-torque orientation constant: max_drift={max_drift:.2e}")
 
-
 def test_angular_momentum_conservation():
-    """Free rotation (no external torque): angular momentum norm must stay
-    constant within numerical tolerance."""
+    #check the magnitude of angular momentum during free rotation
     state = _rod_state(angular_velocity=[0.5, 1.2, -0.3])
     params = _no_ground_params()
     inertia = rod_inertia_tensor(mass=1.0, length=1.0)
@@ -61,25 +50,22 @@ def test_angular_momentum_conservation():
     orientation = state.orientation
     omega_body = state.angular_velocity
 
-    L_norms = []
-    from diffphys.core.simulate import _rigid_body_step
+    norms = []
     for _ in range(n_steps):
         position, velocity, orientation, omega_body = _rigid_body_step(
             position, velocity, orientation, omega_body, state.masses[0], inertia,
             contact_points, params,
         )
         L = angular_momentum_world(omega_body, inertia, orientation)
-        L_norms.append(torch.linalg.norm(L).item())
+        norms.append(torch.linalg.norm(L).item())
 
-    L0 = L_norms[0]
-    max_rel_drift = max(abs(l - L0) / L0 for l in L_norms)
+    initial_norm = norms[0]
+    max_rel_drift = max(abs(norm - initial_norm) / initial_norm for norm in norms)
     assert max_rel_drift < 0.02, f"Angular momentum not conserved: max_rel_drift={max_rel_drift:.4%}"
     print(f"[OK] angular momentum conservation: max_rel_drift={max_rel_drift:.4%}")
 
-
 def test_orientation_gradient_through_contact():
-    """Finite-difference check: d(final orientation component)/d(initial
-    angular velocity), through a rollout that includes ground contact."""
+    #vary the starting spin and measure the change in the final quaternion
     length = 1.0
     inertia = rod_inertia_tensor(mass=1.0, length=length)
     contact_points = torch.tensor([[length / 2, 0.0, 0.0], [-length / 2, 0.0, 0.0]])
@@ -88,12 +74,8 @@ def test_orientation_gradient_through_contact():
         contact_stiffness=2000.0, contact_damping=40.0, contact_smoothing=80.0,
     )
     params.inertia_tensor = inertia
-    # Chosen so the rollout includes ground contact (impact happens ~step
-    # 128 at this dt/initial height) but stops before the contact damping
-    # fully settles the rod to its flat resting orientation -- at full
-    # settling, final orientation converges to the same fixed point
-    # regardless of initial angular velocity, which correctly drives the
-    # gradient to ~0 (not a bug, just outside the sensitive window).
+
+    #after the rod settles, the final angle barely changes with initial spin
     n_steps = 130
 
     def final_orientation_component(wy0: float, component: int = 2):

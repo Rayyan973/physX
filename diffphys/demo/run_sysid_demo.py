@@ -1,10 +1,4 @@
-"""Phase 3 demo: system identification via gradient descent.
-
-Generates a synthetic "observed" trajectory using a known ground-truth drag
-coefficient, then recovers that coefficient starting from a deliberately
-wrong initial guess, purely by minimizing trajectory-matching loss through
-the differentiable simulator.
-"""
+#recover drag from a synthetic trajectory
 
 import os
 
@@ -16,7 +10,6 @@ from diffphys.inverse.solvers import solve_system_id
 from diffphys.viz.plot_trajectory import plot_drag_fit
 
 OUT_DIR = os.path.join(os.path.dirname(__file__), "outputs")
-
 
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
@@ -32,6 +25,7 @@ def main():
         masses=torch.tensor([1.0]),
     )
 
+    #make the observations
     true_params = default_sim_params(
         dt=0.01, gravity=(0.0, -9.81), ground_height=0.0,
         contact_stiffness=3000.0, contact_damping=50.0, contact_smoothing=100.0,
@@ -41,10 +35,11 @@ def main():
         observed_traj = simulate(initial_state, true_params, n_steps)
     observed_positions = observed_traj.positions.detach()
 
+    #start the fit with the wrong coefficient
     base_params = default_sim_params(
         dt=0.01, gravity=(0.0, -9.81), ground_height=0.0,
         contact_stiffness=3000.0, contact_damping=50.0, contact_smoothing=100.0,
-        drag_coeff=0.0,  # placeholder, replaced by solver each iter
+        drag_coeff=0.0,
     )
 
     history = solve_system_id(

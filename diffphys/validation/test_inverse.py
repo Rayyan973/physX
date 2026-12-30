@@ -8,7 +8,6 @@ from diffphys.core.state import State, default_sim_params
 from diffphys.inverse.baselines import random_search_control
 from diffphys.inverse.solvers import solve_control, solve_system_id
 
-
 def projectile():
     return State(
         positions=torch.tensor([[0., 4.]], dtype=torch.float64),
@@ -16,13 +15,13 @@ def projectile():
         masses=torch.ones(1, dtype=torch.float64),
     )
 
-
 def test_recover_drag():
     state = projectile()
     params = default_sim_params(dt=0.02, dtype=torch.float64)
     steps = 50
     drag = 0.35
-    observed = simulate(state, replace(params, drag_coeff=torch.tensor(drag, dtype=torch.float64)), steps)
+    true_drag = torch.tensor(drag, dtype=torch.float64)
+    observed = simulate(state, replace(params, drag_coeff=true_drag), steps)
     generator = torch.Generator().manual_seed(7)
     noise = torch.randn(observed.positions.shape, generator=generator, dtype=torch.float64)
     positions = observed.positions + 0.001*noise
@@ -32,12 +31,12 @@ def test_recover_drag():
     assert abs(history.param_estimates[-1] - drag) < 0.005
     assert history.param_estimates[0] == 0.02
 
+    #each estimate should reproduce its own loss
     for i in (0, 25, 99):
         estimate = torch.tensor(history.param_estimates[i], dtype=torch.float64)
         traj = simulate(state, replace(params, drag_coeff=estimate), steps)
         loss = ((traj.positions - positions)**2).mean()
         assert history.losses[i] == pytest.approx(loss.item(), abs=1e-12)
-
 
 def test_replay_control():
     state = projectile()
@@ -60,7 +59,6 @@ def test_replay_control():
     best = simulate(replace(state, velocities=baseline.best_velocity), params, 20)
     loss = ((best.positions[-1, 0] - target)**2).mean()
     assert baseline.losses[-1] == pytest.approx(loss.item())
-
 
 def test_invalid_fit():
     state = projectile()

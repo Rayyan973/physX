@@ -1,6 +1,4 @@
-"""Phase 1 demo: forward particle simulation with gravity, drag, a spring,
-and soft ground contact -- visualized as static plots + a rollout animation.
-"""
+#simulate a bouncing particle with linear drag
 
 import os
 
@@ -13,11 +11,9 @@ from diffphys.viz.animate import animate_rollout
 
 OUT_DIR = os.path.join(os.path.dirname(__file__), "outputs")
 
-
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
 
-    # Bouncing, drag-damped projectile
     state = State(
         positions=torch.tensor([[0.0, 4.0]]),
         velocities=torch.tensor([[3.0, 2.0]]),
